@@ -1,7 +1,7 @@
 name: TimberBlast
 version: '${project.version}'
 main: org.xpfarm.timberblast.TimberBlastPlugin
-api-version: '1.21'
+api-version: '26.3'
 author: Carmelo Santana
 website: https://xpfarm.org
 description: Gunpowder-fuelled axe that fells a whole tree in one swing, charring the struck log into coal

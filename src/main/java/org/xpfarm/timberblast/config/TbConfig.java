@@ -65,7 +65,10 @@ public record TbConfig(
                         source.getInt("fell.max-radius", 8), 1, 64, 8, warn),
                 ConfigValidator.requireInRange("fell.max-height",
                         source.getInt("fell.max-height", 32), 1, 256, 32, warn),
-                source.getBoolean("fell.drop-leaves", true)
+                source.getBoolean("fell.drop-leaves", true),
+                ConfigValidator.requireInRange("fell.blocks-per-tick",
+                        source.getInt("fell.blocks-per-tick", FellSettings.DEFAULT_BLOCKS_PER_TICK),
+                        1, FellSettings.MAX_BLOCKS_PER_TICK, FellSettings.DEFAULT_BLOCKS_PER_TICK, warn)
         );
 
         FuelSettings fuel = new FuelSettings(

@@ -16,6 +16,7 @@ import org.xpfarm.timberblast.command.TimberBlastCommand;
 import org.xpfarm.timberblast.config.BukkitConfigSource;
 import org.xpfarm.timberblast.config.TbConfig;
 import org.xpfarm.timberblast.fell.BlockTypes;
+import org.xpfarm.timberblast.fell.BukkitTickDriver;
 import org.xpfarm.timberblast.item.TimberBlastItem;
 import org.xpfarm.timberblast.listener.CraftPermissionListener;
 
@@ -50,7 +51,8 @@ import java.util.function.Consumer;
  *
  * <p>Deliberately absent. There is nothing to persist -- the axe's identity lives in its
  * own item PDC, not in plugin state -- and the only in-memory state, the executor's
- * {@code BlastGuard}, dies with the plugin instance. Recipes are left registered on
+ * {@code BlastGuard} and any fell still in flight, dies with the plugin instance (Bukkit
+ * cancels the fell tick task on disable). Recipes are left registered on
  * purpose: removing them on disable would strip the recipe from every player's book
  * during a {@code /reload}, and re-registering already replaces the old entry by key.
  */
@@ -89,7 +91,7 @@ public final class TimberBlastPlugin extends JavaPlugin {
             // of a NullPointerException on every block-damage event.
             services = new TimberBlastServices(startingConfig,
                     stack -> item != null && item.isTimberBlast(stack),
-                    BlockTypes.SERVER_TAGS, extra);
+                    BlockTypes.SERVER_TAGS, extra, new BukkitTickDriver(this));
             int count = TimberBlastLifecycle.registerListeners(
                     services, getServer().getPluginManager(), this);
             getLogger().info("TimberBlast: registered " + count + " listeners.");

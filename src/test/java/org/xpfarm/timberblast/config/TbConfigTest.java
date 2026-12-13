@@ -62,6 +62,7 @@ class TbConfigTest {
         assertEquals(8, config.fell().maxRadius());
         assertEquals(32, config.fell().maxHeight());
         assertTrue(config.fell().dropLeaves());
+        assertEquals(256, config.fell().blocksPerTick());
 
         assertEquals("GUNPOWDER", config.fuel().material());
         assertEquals(1, config.fuel().amount());
@@ -74,6 +75,20 @@ class TbConfigTest {
         assertEquals("COAL", config.coal().material());
 
         assertTrue(warnings.isEmpty(), () -> "defaults must not warn, got " + warnings);
+    }
+
+    @Test
+    void blocksPerTick_isReadAndHardCapped() {
+        assertEquals(64, load(MapConfigSource.empty().with("fell.blocks-per-tick", 64))
+                .fell().blocksPerTick());
+        assertTrue(warnings.isEmpty(), () -> "in-range must not warn, got " + warnings);
+
+        assertEquals(256, load(MapConfigSource.empty().with("fell.blocks-per-tick", 100_000))
+                .fell().blocksPerTick(), "above the hard cap falls back to the default");
+        assertEquals(256, load(MapConfigSource.empty().with("fell.blocks-per-tick", 0))
+                .fell().blocksPerTick());
+        assertEquals(2, warnings.size());
+        assertTrue(warnings.get(0).contains("fell.blocks-per-tick"));
     }
 
     @Test

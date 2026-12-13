@@ -33,6 +33,14 @@ public interface Wielder {
     /** Sets the player's velocity, replacing whatever the explosion gave them. */
     void setVelocity(Vector velocity);
 
+    /**
+     * Whether the player is still connected. A fell that spans several ticks stops as soon as
+     * this turns false, so no block is broken in the name of a player who has left.
+     */
+    default boolean isOnline() {
+        return true;
+    }
+
     /** Applies {@code amount} points of durability damage to the axe in the main hand. */
     void damageTool(int amount);
 }

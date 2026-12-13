@@ -36,6 +36,6 @@ public interface FellWorld {
     /** Removes the block at {@code pos} and drops exactly one {@code drop} in its place. */
     void breakDropping(BlockPos pos, Material drop);
 
-    /** Detonates at the centre of {@code origin} with no source entity. */
+    /** Detonates at the centre of {@code origin}, attributed to the wielder as source entity. */
     void explode(BlockPos origin, double power, boolean blockDamage);
 }

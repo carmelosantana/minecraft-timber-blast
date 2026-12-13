@@ -39,13 +39,23 @@ A single swing is bounded so one hit can't stall the server:
 
 | Limit | Default |
 |---|---|
-| Blocks felled | 256 |
-| Horizontal reach from the trunk | 8 |
-| Vertical reach from the trunk | 32 |
+| Logs felled (`fell.max-blocks`) | 256 |
+| Leaves broken (`fell.max-leaves`) | 256 |
+| Horizontal reach from the trunk (`fell.max-radius`) | 8 |
+| Vertical reach from the trunk (`fell.max-height`) | 32 |
+| Work per server tick (`fell.blocks-per-tick`, hard cap 1024) | 256 |
 
-Every log is broken through a cancellable break event, so land claims and
-protection plugins keep their veto — a tree straddling a claim boundary loses only
-the blocks you were allowed to break.
+A tree bigger than `fell.blocks-per-tick` comes down over a few consecutive ticks
+instead of stalling one; the budget is shared by every fell in flight. Fuel is
+charged once, the blast and knockback happen once after the last block, and a
+second swing at a tree that is still coming down does nothing. A block that was
+mined or replaced mid-fell is skipped.
+
+Every log and leaf is broken through a cancellable break event naming you, so land
+claims and protection plugins keep their veto — a tree straddling a claim boundary
+loses only the blocks you were allowed to break. The blast itself names you as its
+source, so a protection plugin can also judge `explosion.block-damage: true` and any
+entity damage as yours.
 
 ## Commands
 

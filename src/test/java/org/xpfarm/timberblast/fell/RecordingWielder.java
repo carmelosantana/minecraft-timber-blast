@@ -30,6 +30,7 @@ final class RecordingWielder implements Wielder {
 
     Vector velocity;
     int toolDamage;
+    boolean online = true;
 
     RecordingWielder(Material carried, int carriedAmount, Vector position) {
         this.carried = carried;
@@ -56,6 +57,11 @@ final class RecordingWielder implements Wielder {
     @Override
     public void setVelocity(Vector velocity) {
         this.velocity = velocity;
+    }
+
+    @Override
+    public boolean isOnline() {
+        return online;
     }
 
     @Override

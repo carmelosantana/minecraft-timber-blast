@@ -20,7 +20,23 @@ package org.xpfarm.timberblast.config;
  * @param maxRadius  horizontal search radius, in blocks, from the struck log (valid range 1-64)
  * @param maxHeight  vertical search height, in blocks, above the struck log (valid range 1-256)
  * @param dropLeaves whether leaves broken along with the tree drop their items
+ * @param blocksPerTick work budget per server tick shared by every in-flight fell: each log
+ *                   expanded by the scan and each block offered for breaking costs one unit
+ *                   (valid range 1-{@value #MAX_BLOCKS_PER_TICK}). A fell bigger than this
+ *                   continues on the following ticks instead of stalling one tick
  */
 public record FellSettings(int maxBlocks, int maxLeaves, int maxRadius, int maxHeight,
-                           boolean dropLeaves) {
+                           boolean dropLeaves, int blocksPerTick) {
+
+    /** Default for {@code fell.blocks-per-tick}. */
+    public static final int DEFAULT_BLOCKS_PER_TICK = 256;
+
+    /** Hard ceiling for {@code fell.blocks-per-tick}; higher values are rejected at load. */
+    public static final int MAX_BLOCKS_PER_TICK = 1024;
+
+    /** The pre-budget shape, kept so existing callers get the default budget. */
+    public FellSettings(int maxBlocks, int maxLeaves, int maxRadius, int maxHeight,
+                        boolean dropLeaves) {
+        this(maxBlocks, maxLeaves, maxRadius, maxHeight, dropLeaves, DEFAULT_BLOCKS_PER_TICK);
+    }
 }

@@ -52,6 +52,11 @@ public final class BukkitWielder implements Wielder {
     }
 
     @Override
+    public boolean isOnline() {
+        return player.isOnline();
+    }
+
+    @Override
     public void damageTool(int amount) {
         PlayerInventory inventory = player.getInventory();
         ItemStack held = inventory.getItemInMainHand();

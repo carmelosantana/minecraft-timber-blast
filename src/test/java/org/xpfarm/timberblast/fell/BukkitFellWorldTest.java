@@ -41,6 +41,8 @@ class BukkitFellWorldTest {
     /** Every call the adapter made on the world, as {@code "verb args"}. */
     private final List<String> calls = new ArrayList<>();
 
+    private Player breaker;
+
     private World world() {
         return (World) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{World.class}, (self, method, args) -> switch (method.getName()) {
@@ -54,7 +56,8 @@ class BukkitFellWorldTest {
                     }
                     case "createExplosion" -> {
                         calls.add("createExplosion " + at((Location) args[0])
-                                + " power=" + args[1] + " fire=" + args[2] + " blocks=" + args[3]);
+                                + " power=" + args[1] + " fire=" + args[2] + " blocks=" + args[3]
+                                + " source=" + (args.length > 4 ? args[4] : "none"));
                         yield Boolean.TRUE;
                     }
                     case "toString" -> "the world";
@@ -89,6 +92,7 @@ class BukkitFellWorldTest {
 
     private BukkitFellWorld fellWorld(World world) {
         Player breaker = FakeBlocks.stub(Player.class, "the wielder", Map.of());
+        this.breaker = breaker;
         return new BukkitFellWorld(world, breaker);
     }
 
@@ -127,9 +131,10 @@ class BukkitFellWorldTest {
     void theExplosionIsCentredOnTheStruckBlockAndNeverStartsFires() {
         fellWorld(world()).explode(new BlockPos(4, 65, -7), 2.5, true);
 
-        assertEquals(List.of("createExplosion 4.5,65.5,-6.5 power=2.5 fire=false blocks=true"),
+        assertEquals(List.of("createExplosion 4.5,65.5,-6.5 power=2.5 fire=false blocks=true source=" + breaker),
                 calls,
-                "centre offsets of +0.5 on every axis, and the fire flag is hard-coded false");
+                "centre offsets of +0.5 on every axis, the fire flag is hard-coded false, and the "
+                        + "wielder is the source so protection plugins can attribute the blast");
     }
 
     @Test
@@ -138,7 +143,7 @@ class BukkitFellWorldTest {
         // side of the origin is the classic version of this bug.
         fellWorld(world()).explode(new BlockPos(-1, -2, -3), 1.0, false);
 
-        assertEquals(List.of("createExplosion -0.5,-1.5,-2.5 power=1.0 fire=false blocks=false"),
+        assertEquals(List.of("createExplosion -0.5,-1.5,-2.5 power=1.0 fire=false blocks=false source=" + breaker),
                 calls);
     }
 }

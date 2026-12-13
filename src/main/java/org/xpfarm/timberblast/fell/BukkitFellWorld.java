@@ -63,9 +63,13 @@ public final class BukkitFellWorld implements FellWorld {
 
     @Override
     public void explode(BlockPos origin, double power, boolean blockDamage) {
-        // The four-argument overload takes no source entity. Passing the wielder here would
-        // deny them both the damage and the knockback -- see Settled API Fact 2.
-        world.createExplosion(centreOf(origin), (float) power, false, blockDamage);
+        // The wielder is the source entity so protection plugins can attribute the blast:
+        // block damage arrives as an EntityExplodeEvent naming the player, and hurt entities
+        // see the player as the damager. Paper gives the source entity neither damage nor
+        // knockback (Settled API Fact 2), which leaves the wielder's experience unchanged:
+        // their damage was already zeroed by WielderDamageListener, and their knockback has
+        // always come from FellExecutor's explicit setVelocity, not from the blast.
+        world.createExplosion(centreOf(origin), (float) power, false, blockDamage, breaker);
     }
 
     private Block blockAt(BlockPos pos) {

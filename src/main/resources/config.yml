@@ -25,6 +25,12 @@ fell:
   # Whether leaves broken along with the tree drop their items (saplings, apples,
   # sticks). Set false to fell without the leaf litter.
   drop-leaves: true
+  # Work budget per server tick, shared by every fell in flight: each log the
+  # tree scan expands and each block offered for breaking costs one unit. A fell
+  # bigger than this continues over the next ticks instead of stalling one tick;
+  # fuel, the blast and the knockback still happen exactly once per fell.
+  # Valid range: 1-1024 (1024 is a hard cap).
+  blocks-per-tick: 256
 
 fuel:
   # Item consumed to power one fell, resolved by name against the material
@@ -37,7 +43,8 @@ explosion:
   # Explosion power of the blast. For reference, TNT is 4.0. Valid range: 0.0-10.0.
   power: 2.0
   # Whether the blast is allowed to break terrain. Off by default so felling a
-  # tree does not crater the ground under it.
+  # tree does not crater the ground under it. The wielder is the blast's source
+  # entity, so protection plugins can attribute (and deny) this damage.
   block-damage: false
   # Multiplier applied to the knockback the wielder receives. 0.0 removes the
   # shove entirely. The wielder never takes damage from their own blast.

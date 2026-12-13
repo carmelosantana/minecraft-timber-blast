@@ -9,13 +9,7 @@
  */
 package org.xpfarm.timberblast.tree;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Bounded breadth-first search for the tree hanging off a struck log.
@@ -32,9 +26,6 @@ import java.util.Set;
  * diagonally, and a 6-neighbour fill leaves half of such a tree floating.
  */
 public final class TreeScanner {
-
-    /** The 26 offsets around a block, in a fixed order so results are reproducible. */
-    private static final int[][] NEIGHBOUR_OFFSETS = neighbourOffsets();
 
     /**
      * Collects the tree rooted at {@code origin}.
@@ -54,75 +45,22 @@ public final class TreeScanner {
      * @return the blocks to fell; empty logs and leaves if {@code origin} is not a log
      */
     public ScanResult scan(BlockPos origin, BlockQuery query, int maxBlocks, int maxRadius, int maxHeight) {
-        if (query.kindAt(origin) != BlockKind.LOG) {
-            return new ScanResult(List.of(), List.of(), false);
+        TreeScan scan = start(origin, query, maxBlocks, Integer.MAX_VALUE, maxRadius, maxHeight, pos -> true);
+        while (!scan.isDone()) {
+            scan.step(Integer.MAX_VALUE);
         }
-
-        // The origin is always collected, so a cap below 1 cannot be honoured; normalising
-        // here keeps "cap exceeded" and "truncated" in agreement instead of silently
-        // returning one log while claiming the result is complete.
-        int logCap = Math.max(1, maxBlocks);
-
-        List<BlockPos> logs = new ArrayList<>();
-        Set<BlockPos> visitedLogs = new HashSet<>();
-        Set<BlockPos> leaves = new LinkedHashSet<>();
-        Deque<BlockPos> frontier = new ArrayDeque<>();
-        boolean truncated = false;
-
-        logs.add(origin);
-        visitedLogs.add(origin);
-        frontier.add(origin);
-
-        while (!frontier.isEmpty() && !truncated) {
-            BlockPos current = frontier.remove();
-            for (int[] offset : NEIGHBOUR_OFFSETS) {
-                BlockPos neighbour = current.offset(offset[0], offset[1], offset[2]);
-                if (!inBounds(neighbour, origin, maxRadius, maxHeight)
-                        || visitedLogs.contains(neighbour)
-                        || leaves.contains(neighbour)) {
-                    continue;
-                }
-                switch (query.kindAt(neighbour)) {
-                    case LOG -> {
-                        // Finish this block's neighbours before stopping, so the leaves
-                        // around the last log we did take are still felled with it.
-                        if (logs.size() >= logCap) {
-                            truncated = true;
-                        } else {
-                            logs.add(neighbour);
-                            visitedLogs.add(neighbour);
-                            frontier.add(neighbour);
-                        }
-                    }
-                    case LEAF -> leaves.add(neighbour);
-                    case OTHER -> {
-                    }
-                }
-            }
-        }
-
-        return new ScanResult(List.copyOf(logs), List.copyOf(leaves), truncated);
+        return scan.result();
     }
 
-    /** Whether {@code pos} is within the configured radius and height of {@code origin}. */
-    private static boolean inBounds(BlockPos pos, BlockPos origin, int maxRadius, int maxHeight) {
-        return Math.abs(pos.x() - origin.x()) <= maxRadius
-                && Math.abs(pos.z() - origin.z()) <= maxRadius
-                && Math.abs(pos.y() - origin.y()) <= maxHeight;
-    }
-
-    private static int[][] neighbourOffsets() {
-        int[][] offsets = new int[26][];
-        int index = 0;
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    if (dx != 0 || dy != 0 || dz != 0) {
-                        offsets[index++] = new int[] {dx, dy, dz};
-                    }
-                }
-            }
-        }
-        return offsets;
+    /**
+     * Starts a resumable scan that the caller advances with {@link TreeScan#step}, so a big
+     * tree can be walked across several ticks under a work budget.
+     *
+     * @param maxLeaves cap on leaves collected; leaves past it are never remembered
+     * @param claim     offered every position before it is collected; {@code false} skips it
+     */
+    public TreeScan start(BlockPos origin, BlockQuery query, int maxBlocks, int maxLeaves,
+                          int maxRadius, int maxHeight, Predicate<BlockPos> claim) {
+        return new TreeScan(origin, query, maxBlocks, maxLeaves, maxRadius, maxHeight, claim);
     }
 }

@@ -12,21 +12,24 @@ package org.xpfarm.timberblast.fell;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
-import org.bukkit.util.Vector;
 import org.xpfarm.timberblast.config.TbConfig;
 import org.xpfarm.timberblast.tree.BlockPos;
 import org.xpfarm.timberblast.tree.BlockQuery;
-import org.xpfarm.timberblast.tree.ScanResult;
+import org.xpfarm.timberblast.tree.TreeScan;
 import org.xpfarm.timberblast.tree.TreeScanner;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 /**
- * Runs a fell: check fuel, scan, break, consume, detonate, kick, wear the axe.
+ * Runs a fell: check fuel, scan, break, consume, detonate, kick, wear the axe -- spread over
+ * as many ticks as {@code fell.blocks-per-tick} requires, so a mega-tree never stalls a tick.
  *
  * <p>The class is split into a Bukkit-facing {@link #fell(Player, Block)}, which does
  * nothing but build the two adapters, and {@link #run}, which holds every decision and
@@ -36,25 +39,40 @@ import java.util.logging.Logger;
  */
 public final class FellExecutor implements FellAction {
 
-    /** Durability cost of one fell, per the brief. */
-    private static final int TOOL_DAMAGE = 1;
-
     private static final Logger LOG = Logger.getLogger(FellExecutor.class.getName());
 
     private final Supplier<TbConfig> config;
     private final TreeScanner scanner;
     private final BlockTypes types;
     private final BlastGuard guard;
+    private final TickDriver driver;
+
+    /** In-flight fells, oldest first. Main thread only. */
+    private final List<FellJob> active = new ArrayList<>();
+
+    /** Every position some in-flight fell has collected; a second fell skips them. */
+    private final Set<BlockPos> claimed = new HashSet<>();
+
+    /**
+     * Builds an executor that finishes every fell on the calling thread, with no per-tick
+     * budget. Production passes a real {@link TickDriver}; see the four-argument form.
+     */
+    public FellExecutor(Supplier<TbConfig> config, TreeScanner scanner, BlockTypes types) {
+        this(config, scanner, types, TickDriver.INLINE);
+    }
 
     /**
      * @param config a supplier rather than a snapshot so {@code /timberblast reload} takes
      *               effect without re-registering listeners
      * @param types  log/leaf classification; production passes {@link BlockTypes#SERVER_TAGS}
+     * @param driver runs pending fell work once per tick while there is any
      */
-    public FellExecutor(Supplier<TbConfig> config, TreeScanner scanner, BlockTypes types) {
+    public FellExecutor(Supplier<TbConfig> config, TreeScanner scanner, BlockTypes types,
+                        TickDriver driver) {
         this.config = Objects.requireNonNull(config, "config");
         this.scanner = Objects.requireNonNull(scanner, "scanner");
         this.types = Objects.requireNonNull(types, "types");
+        this.driver = Objects.requireNonNull(driver, "driver");
         this.guard = new BlastGuard();
     }
 
@@ -63,9 +81,7 @@ public final class FellExecutor implements FellAction {
      *
      * <p>The executor owns it rather than receiving it, and {@code WielderDamageListener} is
      * built <em>from</em> the executor, so there is no way to wire the two halves to
-     * different guards. That mistake would leave the wielder taking full damage from their
-     * own axe, which is severe enough that it is worth making unrepresentable rather than
-     * warning about in a comment.
+     * different guards.
      *
      * @return the one guard both halves of the damage suppression share
      */
@@ -84,24 +100,21 @@ public final class FellExecutor implements FellAction {
     }
 
     /**
-     * The fell itself, in terms of ports only.
+     * Starts a fell, in terms of ports only.
      *
-     * <p>The return value is a test-facing signal, not a production one: {@link FellAction}
-     * is {@code void} because a swing that bails out has nothing left to do -- the axe simply
-     * falls through to vanilla behaviour. It is kept because "did this fell happen at all"
-     * is the single most useful assertion in {@code FellExecutorTest}, and every bail-out
-     * path is asserted through it.
+     * <p>The work itself -- scan, break, blast -- runs under {@code fell.blocks-per-tick} on
+     * the {@link TickDriver}; with the inline driver it completes before this returns.
      *
-     * @return {@code true} when the fell went ahead, {@code false} when it bailed out and
-     *         the swing must fall through to vanilla axe behaviour
+     * @return {@code false} when the swing bailed out (no fuel, a fell already running for
+     *         this player, a block another fell owns, or -- once complete -- nothing came
+     *         down); {@code true} when the fell went ahead or is still in flight
      */
     boolean run(BlockPos origin, BlockQuery query, FellWorld world, Wielder wielder, UUID wielderId) {
         TbConfig cfg = config.get();
 
         // Defence in depth only: ConfigValidator substitutes a default for an unresolvable
-        // fuel material, so on a validated config this is unreachable. It is kept because a
-        // future caller could hand run() a hand-built TbConfig, and because silently
-        // treating "no such material" as "the player has infinite fuel" would be worse.
+        // fuel material, so on a validated config this is unreachable. Silently treating
+        // "no such material" as "the player has infinite fuel" would be worse.
         Material fuel = Material.matchMaterial(cfg.fuel().material());
         if (fuel == null) {
             LOG.warning("fuel.material '" + cfg.fuel().material()
@@ -111,99 +124,61 @@ public final class FellExecutor implements FellAction {
         if (!wielder.hasFuel(fuel, cfg.fuel().amount())) {
             return false;
         }
-
-        ScanResult scan = scanner.scan(origin, query, cfg.fell().maxBlocks(),
-                cfg.fell().maxRadius(), cfg.fell().maxHeight());
-        // Step 4a, and the only "this was not a fell" exit after the scan. A swing at a
-        // non-log scans to an empty result and a fully-vetoed fell breaks nothing; both must
-        // cost the player nothing -- no fuel, no blast, no shove, no durability. Breaking
-        // zero blocks and still charging for it is the worst outcome of a fell inside
-        // someone else's claim, so the two cases deliberately share one guard rather than
-        // having a separate emptiness check that no test could tell apart from this one.
-        if (breakLogs(scan.logs(), world, cfg) == 0) {
+        // One fell per player at a time, and never a block another fell already owns: a
+        // second swing at a half-felled tree must not start a second fell of the same tree.
+        if (isFelling(wielderId) || claimed.contains(origin)) {
             return false;
         }
 
-        if (cfg.fell().dropLeaves()) {
-            breakLeaves(scan.leaves(), world, cfg);
+        int leafCap = cfg.fell().dropLeaves() ? cfg.fell().maxLeaves() : 0;
+        TreeScan scan = scanner.start(origin, query, cfg.fell().maxBlocks(), leafCap,
+                cfg.fell().maxRadius(), cfg.fell().maxHeight(), claimed::add);
+        FellJob job = new FellJob(cfg, origin, query, world, wielder, wielderId, fuel,
+                coalDrop(cfg), guard, scan);
+        active.add(job);
+        driver.ensureRunning(this::tick);
+        return !job.isDone() || job.succeeded();
+    }
+
+    /** Whether {@code wielderId} has a fell in flight. */
+    boolean isFelling(UUID wielderId) {
+        for (FellJob job : active) {
+            if (job.wielderId().equals(wielderId)) {
+                return true;
+            }
         }
+        return false;
+    }
 
-        wielder.consumeFuel(fuel, cfg.fuel().amount());
-
-        guard.begin(wielderId);
-        try {
-            world.explode(origin, cfg.explosion().power(), cfg.explosion().blockDamage());
-        } finally {
-            guard.end(wielderId);
-        }
-
-        // This replaces whatever velocity the explosion just imparted, which is the point:
-        // explosion.knockback-multiplier has to be a predictable dial, not a nudge on top of
-        // a vanilla falloff curve. Settled API Fact 1 -- never cancelling the damage event --
-        // is therefore retained as defensive ordering insurance rather than as the mechanism
-        // actually delivering the launch: if this call is ever reordered or removed, a
-        // cancelled damage event would silently ground the wielder.
-        wielder.setVelocity(Knockback.away(centreOf(origin), wielder.position(),
-                cfg.explosion().knockbackMultiplier()));
-        wielder.damageTool(TOOL_DAMAGE);
-        return true;
+    /** How many fells are in flight. */
+    int activeFells() {
+        return active.size();
     }
 
     /**
-     * Breaks every log a protection plugin allows. Index 0 is the block the player actually
-     * struck -- {@code TreeScanner} guarantees the origin leads the list -- and it is the
-     * one that chars into coal.
+     * One tick of fell work: {@code fell.blocks-per-tick} units shared evenly between every
+     * in-flight fell.
      *
-     * @return how many logs actually came down; zero means every one was vetoed
+     * @return whether any fell is still in flight, i.e. whether the driver should keep going
      */
-    private int breakLogs(List<BlockPos> logs, FellWorld world, TbConfig cfg) {
-        Material coal = coalDrop(cfg);
-        int broken = 0;
-        for (int i = 0; i < logs.size(); i++) {
-            BlockPos log = logs.get(i);
-            if (!world.requestBreak(log)) {
-                continue;
-            }
-            if (i == 0 && coal != null) {
-                world.breakDropping(log, coal);
-            } else {
-                world.breakNaturally(log);
-            }
-            broken++;
+    boolean tick() {
+        if (active.isEmpty()) {
+            return false;
         }
-        return broken;
-    }
-
-    /**
-     * Step 5. Offers each leaf for veto and breaks the survivors, stopping at
-     * {@code fell.max-leaves}.
-     *
-     * <p>The cap counts <em>offers</em>, not breaks, because the cost being bounded is the
-     * {@code BlockBreakEvent} dispatch itself: the event goes synchronously through every
-     * listening plugin on the server, and a logging plugin writes a row for each one. Counting
-     * breaks instead would let a claim that vetoes everything drive an unbounded number of
-     * dispatches, which is precisely the case the cap exists for. Since a break requires an
-     * offer, capping offers caps breaks too.
-     *
-     * <p>{@code fell.max-leaves: 0} therefore breaks no leaves at all. That overlaps with
-     * {@code fell.drop-leaves: false} in effect but not in intent -- this key is a cost
-     * ceiling, that one is a drops toggle -- so both are honoured independently.
-     *
-     * <p>Leaves go through the same cancellable event as the logs; removing them unprotected
-     * would let a fully-vetoed fell still strip the canopy.
-     */
-    private static void breakLeaves(List<BlockPos> leaves, FellWorld world, TbConfig cfg) {
-        int cap = cfg.fell().maxLeaves();
-        int offered = 0;
-        for (BlockPos leaf : leaves) {
-            if (offered >= cap) {
-                return;
-            }
-            offered++;
-            if (world.requestBreak(leaf)) {
-                world.breakNaturally(leaf);
+        int budget = config.get().fell().blocksPerTick();
+        int share = Math.max(1, budget / active.size());
+        // Copy: a job's BlockBreakEvent could, in principle, re-enter run().
+        for (FellJob job : List.copyOf(active)) {
+            try {
+                job.step(share);
+            } finally {
+                if (job.isDone()) {
+                    active.remove(job);
+                    claimed.removeAll(job.claimed());
+                }
             }
         }
+        return !active.isEmpty();
     }
 
     /**
@@ -223,9 +198,5 @@ public final class FellExecutor implements FellAction {
                     + "' is not a known material; the struck log will drop naturally instead");
         }
         return coal;
-    }
-
-    private static Vector centreOf(BlockPos pos) {
-        return new Vector(pos.x() + 0.5, pos.y() + 0.5, pos.z() + 0.5);
     }
 }

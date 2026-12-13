@@ -14,6 +14,7 @@ import org.bukkit.inventory.ItemStack;
 import org.xpfarm.timberblast.config.TbConfig;
 import org.xpfarm.timberblast.fell.BlockTypes;
 import org.xpfarm.timberblast.fell.FellExecutor;
+import org.xpfarm.timberblast.fell.TickDriver;
 import org.xpfarm.timberblast.listener.TimberBlastListener;
 import org.xpfarm.timberblast.tree.TreeScanner;
 
@@ -69,8 +70,17 @@ public final class TimberBlastServices {
      */
     public TimberBlastServices(TbConfig initial, Predicate<ItemStack> isTimberBlast,
                                BlockTypes types, List<Listener> extraListeners) {
+        this(initial, isTimberBlast, types, extraListeners, TickDriver.INLINE);
+    }
+
+    /**
+     * @param driver runs in-flight fells once per tick under {@code fell.blocks-per-tick}; in
+     *               production a {@link org.xpfarm.timberblast.fell.BukkitTickDriver}
+     */
+    public TimberBlastServices(TbConfig initial, Predicate<ItemStack> isTimberBlast,
+                               BlockTypes types, List<Listener> extraListeners, TickDriver driver) {
         this.config = new AtomicReference<>(Objects.requireNonNull(initial, "initial"));
-        this.executor = new FellExecutor(this.config::get, new TreeScanner(), types);
+        this.executor = new FellExecutor(this.config::get, new TreeScanner(), types, driver);
 
         TimberBlastListener trigger = TimberBlastListener.triggering(isTimberBlast, types, executor);
         List<Listener> all = new ArrayList<>();
